@@ -1,0 +1,243 @@
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Create project
+        run: |
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+          mkdir -p app
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+            namespace 'com.aquarium.live'
+            compileSdk 34
+            defaultConfig { applicationId 'com.aquarium.live'; minSdk 26; targetSdk 34; versionCode 1; versionName '1.0' }
+          }
+          EOF
+          mkdir -p app/src/main
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-feature android:name="android.software.live_wallpaper"/>
+            <application android:label="Aquarium">
+              <activity android:name=".Main" android:exported="true">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+              <service android:name=".Aqua" android:exported="true" android:permission="android.permission.BIND_WALLPAPER">
+                <intent-filter><action android:name="android.service.wallpaper.WallpaperService"/></intent-filter>
+                <meta-data android:name="android.service.wallpaper" android:resource="@xml/wallpaper"/>
+              </service>
+            </application>
+          </manifest>
+          EOF
+          mkdir -p app/src/main/res/xml
+          cat > app/src/main/res/xml/wallpaper.xml <<'EOF'
+          <wallpaper xmlns:android="http://schemas.android.com/apk/res/android"/>
+          EOF
+          mkdir -p app/src/main/java/com/aquarium/live
+          cat > app/src/main/java/com/aquarium/live/Aqua.java <<'EOF'
+          package com.aquarium.live;
+          import android.graphics.*;
+          import android.media.*;
+          import android.os.*;
+          import android.service.wallpaper.WallpaperService;
+          import android.view.*;
+          import java.util.*;
+
+          public class Aqua extends WallpaperService {
+            public Engine onCreateEngine(){ return new E(); }
+            static class F { float x,y,vx,vy,s,h,a=1,p; int k,d=1,next; boolean in,st; }
+            static class B { float x,y,r,v; }
+            class E extends Engine {
+              final Random rnd=new Random();
+              final Handler hd=new Handler(Looper.getMainLooper());
+              final Paint pt=new Paint(Paint.ANTI_ALIAS_FLAG);
+              final F[] fish=new F[12];
+              final B[] bub=new B[45];
+              final ArrayList<float[]> food=new ArrayList<>();
+              final String[][] col={{"#8a3a05","#ff8c1a","#ffe2a8"},{"#10344f","#2f8fd0","#d6f0ff"},{"#6d5a00","#f2c522","#fff5bd"},{"#333c46","#aab7c2","#f7fbff"},{"#5e0d12","#d8343c","#ffc3b8"},{"#1d4a33","#35a873","#d8ffe2"}};
+              Bitmap bg; float H=1300,dy,sc=1,tx,ty; boolean vis,touch,music; long T; AudioTrack track;
+              final Runnable run=this::frame;
+
+              public void onCreate(SurfaceHolder h){ super.onCreate(h); setTouchEventsEnabled(true); }
+
+              float R(){ return rnd.nextFloat(); }
+              int c(String s){ return Color.parseColor(s); }
+              void fill(int color){ pt.setShader(null); pt.setStyle(Paint.Style.FILL); pt.setColor(color); }
+              void grad(float x0,float y0,float x1,float y1,int... cs){ fill(Color.BLACK); pt.setShader(new LinearGradient(x0,y0,x1,y1,cs,null,Shader.TileMode.CLAMP)); }
+              void oval(Canvas g,float x,float y,float rx,float ry,int color){ fill(color); g.drawOval(x-rx,y-ry,x+rx,y+ry,pt); }
+
+              public void onSurfaceChanged(SurfaceHolder h,int f,int w,int ht){
+                sc=w/600f; H=ht/sc; dy=H-1330;
+                build();
+                for(int i=0;i<12;i++){ F o=new F(); o.x=60+R()*480; o.y=150+R()*(600+dy); o.vx=(R()-.5f)*6; o.s=30+R()*20; o.k=i%6; o.h=new float[]{.42f,.66f,.32f}[i%3]; o.st=i%2==1; o.next=200+i*100; fish[i]=o; }
+                for(int i=0;i<45;i++){ B b=new B(); b.x=R()*600; b.y=R()*H; b.r=2+R()*7; b.v=.6f+R()*1.4f; bub[i]=b; }
+              }
+
+              void rock(Canvas g,float a,float b,float w,float h){
+                Path p=new Path(); p.moveTo(a-w,b+25);
+                for(int i=0;i<=16;i++){ double t=Math.PI+i/16.0*Math.PI; float k=.85f+R()*.25f; p.lineTo(a+(float)Math.cos(t)*w*k,b+(float)Math.sin(t)*h*k); }
+                p.lineTo(a+w,b+25); p.close();
+                grad(a-w/2,b-h,a+w/2,b,c("#8b8578"),c("#4b4a46"),c("#23262a")); g.drawPath(p,pt);
+                g.save(); g.clipPath(p);
+                for(int i=0;i<500;i++) oval(g,a-w+R()*w*2,b-h+R()*h,1+R()*4,1+R()*3,R()<.5f?0x44000000:R()<.7f?0x22ffffff:0x665d7a3a);
+                g.restore();
+              }
+
+              void build(){
+                bg=Bitmap.createBitmap(600,(int)H+1,Bitmap.Config.ARGB_8888);
+                Canvas g=new Canvas(bg);
+                grad(0,0,0,H,c("#3f9fc4"),c("#12607f"),c("#062a3d"),c("#031a26")); g.drawRect(0,0,600,H,pt);
+                for(int i=0;i<5000;i++){ float y=930+dy+R()*(H-930-dy); oval(g,R()*600,y,2+R()*6,2+R()*4,Color.HSVToColor(new float[]{28+R()*18,.3f+R()*.25f,.3f+R()*.45f})); }
+                g.save(); g.translate(0,dy);
+                rock(g,435,990,150,190); rock(g,565,1000,70,90);
+                oval(g,420,955,55,68,c("#2e3134")); oval(g,420,962,44,58,c("#04080a")); rock(g,345,1005,55,45);
+                grad(210,990,210,1070,c("#555b63"),c("#15181c")); g.drawRoundRect(205,985,330,1063,16,16,pt);
+                float[] rs={27,22,15,7}; String[] rc={"#9aa0a8","#111111","#2b2f35","#777d85"};
+                for(float a:new float[]{238,297}) for(int i=0;i<4;i++) oval(g,a,1028,rs[i],rs[i],c(rc[i]));
+                oval(g,267,996,5,5,c("#5cf2a0"));
+                g.translate(95,1020); g.rotate(-6);
+                Path s=new Path(); s.moveTo(-42,-60); s.lineTo(42,-60); s.quadTo(64,10,52,50); s.quadTo(0,62,-52,50); s.quadTo(-64,10,-42,-60);
+                grad(-55,0,55,0,c("#6d4218"),c("#d79a4a"),c("#b57a2e"),c("#f0c178"),c("#5e3812")); g.drawPath(s,pt);
+                fill(c("#3b220c")); g.drawRect(-42,-68,42,-58,pt);
+                oval(g,0,5,31,27,c("#f4e6c8"));
+                for(int i=0;i<26;i++) oval(g,-20+R()*40,-8+R()*26,5,3,c(R()<.5f?"#c4571f":"#8c3b12"));
+                g.restore();
+              }
+
+              void fin(Canvas g,Path p,int color){ fill(color); g.drawPath(p,pt); }
+
+              void draw(Canvas g,F o){
+                float s=o.s,h=s*o.h,w=(float)Math.sin(o.p)*h*.35f;
+                int d=c(col[o.k][0]),m=c(col[o.k][1]),l=c(col[o.k][2]);
+                g.save(); g.translate(o.x,o.y); g.scale(o.d*o.a,o.a);
+                g.rotate(music?(float)Math.sin(T*.15)*17:Math.max(-17,Math.min(17,o.vy*5)));
+                int soft=(m&0x00ffffff)|0xbb000000;
+                Path p=new Path(); p.moveTo(-s*.75f,0); p.quadTo(-s*1.2f,-h*.3f,-s*1.55f,-h*.9f+w); p.quadTo(-s*1.25f,w,-s*1.55f,h*.9f+w); p.quadTo(-s*1.2f,h*.3f,-s*.75f,0); fin(g,p,soft);
+                p.reset(); p.moveTo(-s*.4f,-h*.7f); p.quadTo(-s*.2f,-h*1.6f,s*.35f,-h*.8f); p.moveTo(-s*.35f,h*.7f); p.quadTo(-s*.25f,h*1.35f,s*.15f,h*.8f); fin(g,p,soft);
+                p.reset(); p.moveTo(s,0); p.cubicTo(s*.6f,-h*1.25f,-s*.35f,-h,-s*.85f,-h*.15f); p.lineTo(-s*.85f,h*.15f); p.cubicTo(-s*.35f,h,s*.6f,h*1.15f,s,0);
+                grad(0,-h,0,h,d,m,l); g.drawPath(p,pt);
+                g.save(); g.clipPath(p);
+                if(o.st){ fill((d&0x00ffffff)|0x66000000); for(float q:new float[]{-.35f,.1f}) g.drawRect(s*q,-h*1.3f,s*q+s*.16f,h*1.3f,pt); }
+                fill(0x30ffffff); pt.setStyle(Paint.Style.STROKE); pt.setStrokeWidth(1);
+                for(float a=-s*.6f;a<s*.35f;a+=8) for(float b=-h;b<h;b+=8) g.drawArc(a-5,b-5,a+5,b+5,-57,114,false,pt);
+                g.restore();
+                oval(g,s*.2f,h*.25f,s*.22f,h*.18f,(m&0x00ffffff)|0x99000000);
+                oval(g,s*.66f,-h*.18f,s*.1f,s*.1f,c("#e8d9a0"));
+                oval(g,s*.68f,-h*.18f,s*.065f,s*.065f,c("#050505"));
+                oval(g,s*.7f,-h*.24f,2,2,Color.WHITE);
+                g.restore();
+              }
+
+              void step(F o,int i){
+                float gx=0,gy=0; boolean goal=true;
+                if(!food.isEmpty()){ float[] f=food.get(i%food.size()); gx=f[0]; gy=f[1]; o.in=false; }
+                else if(touch){ gx=tx+(float)Math.cos(i*.52)*95; gy=ty+(float)Math.sin(i*.52)*95; o.in=false; }
+                else if(music){ gx=130+(i%3)*170+(float)Math.sin(T*.09)*65; gy=220+(i/3)*170+(float)Math.sin(T*.18)*35; o.in=false; }
+                else { if(--o.next<0){ o.in=!o.in; o.next=o.in?350:600+rnd.nextInt(900); } goal=o.in; }
+                if(o.in){ gx=420; gy=960+dy; }
+                if(goal){ o.vx=(o.vx+(gx-o.x)*.012f)*.88f; o.vy=(o.vy+(gy-o.y)*.012f)*.88f; }
+                else {
+                  o.vx+=(R()-.5f)*.5f+(o.vx>0?.08f:-.08f); o.vy+=(R()-.5f)*.3f;
+                  float v=(float)Math.hypot(o.vx,o.vy); if(v>3){ o.vx*=3/v; o.vy*=3/v; }
+                  if(o.x<70)o.vx+=.4f; if(o.x>530)o.vx-=.4f; if(o.y<140)o.vy+=.25f; if(o.y>820+dy)o.vy-=.25f;
+                }
+                o.x+=o.vx; o.y+=o.vy; if(Math.abs(o.vx)>.4f)o.d=o.vx>0?1:-1;
+                o.p+=.2f+(float)Math.hypot(o.vx,o.vy)*.08f;
+                boolean inside=o.in&&Math.hypot(o.x-420,o.y-960-dy)<60;
+                o.a+=((inside?0:1)-o.a)*.08f;
+                for(int j=food.size()-1;j>=0;j--) if(Math.hypot(food.get(j)[0]-o.x,food.get(j)[1]-o.y)<24) food.remove(j);
+              }
+
+              void scene(Canvas g){
+                g.scale(sc,sc); g.drawBitmap(bg,0,0,null);
+                for(int i=0;i<16;i++){
+                  float x=i<9?10+i*20:525+(i-9)*13, h=130+(i*97)%260, s=(float)Math.sin(T*.02+i)*25, y=1000+dy;
+                  Path p=new Path(); p.moveTo(x-8,y); p.quadTo(x-28+s,y-h/2,x+s,y-h); p.quadTo(x+8+s,y-h/2,x+9,y);
+                  fill(Color.HSVToColor(new float[]{95+(i*37)%55,.7f,.3f+(i%4)*.08f})); g.drawPath(p,pt);
+                }
+                for(int j=food.size()-1;j>=0;j--){ float[] f=food.get(j); if(f[1]<940+dy)f[1]+=1.8f; if(--f[2]<0){ food.remove(j); continue; } oval(g,f[0],f[1],5,4,c("#d98b3a")); }
+                for(int i=0;i<12;i++){ step(fish[i],i); if(fish[i].a>.05f) draw(g,fish[i]); }
+                for(B b:bub){
+                  b.y-=b.v; if(b.y<-10){ b.y=1000+dy; b.x=R()*600; }
+                  float x=b.x+(float)Math.sin(T*.04+b.r)*6;
+                  fill(0x88dff8ff); pt.setStyle(Paint.Style.STROKE); pt.setStrokeWidth(1.5f); g.drawCircle(x,b.y,b.r,pt);
+                  oval(g,x-b.r*.3f,b.y-b.r*.3f,b.r*.25f,b.r*.25f,0x99ffffff);
+                }
+                if(music){ fill(Color.WHITE); pt.setTextSize(28); for(int i=0;i<3;i++) g.drawText("\u266a",235+i*30,970+dy-(T*1.5f+i*50)%140,pt); }
+              }
+
+              void frame(){
+                hd.removeCallbacks(run);
+                if(!vis||bg==null)return;
+                T++;
+                SurfaceHolder h=getSurfaceHolder(); Canvas g=null;
+                try{ g=h.lockHardwareCanvas(); if(g!=null)scene(g); }
+                finally{ if(g!=null)h.unlockCanvasAndPost(g); }
+                hd.postDelayed(run,16);
+              }
+
+              public void onTouchEvent(MotionEvent e){
+                float x=e.getX()/sc,y=e.getY()/sc;
+                int a=e.getActionMasked();
+                if(a==MotionEvent.ACTION_DOWN){
+                  if(y>945+dy&&y<1090+dy&&x<170){ for(int i=0;i<18;i++)food.add(new float[]{60+R()*380,100+R()*120,900}); }
+                  else if(y>975+dy&&y<1075+dy&&x>200&&x<335){ if(music)stopMusic(); else startMusic(); }
+                  else { touch=true; tx=x; ty=y; }
+                } else if(a==MotionEvent.ACTION_MOVE){ tx=x; ty=y; }
+                else if(a==MotionEvent.ACTION_UP||a==MotionEvent.ACTION_CANCEL) touch=false;
+              }
+
+              void startMusic(){
+                int rate=22050,len=8360; int[] notes={392,494,587,494,440,523,659,523};
+                short[] d=new short[len*8];
+                for(int n=0;n<8;n++) for(int i=0;i<len;i++) d[n*len+i]=(short)(Math.sin(2*Math.PI*notes[n]*i/rate)*Math.exp(-5.0*i/len)*9000);
+                track=new AudioTrack(AudioManager.STREAM_MUSIC,rate,AudioFormat.CHANNEL_OUT_MONO,AudioFormat.ENCODING_PCM_16BIT,d.length*2,AudioTrack.MODE_STATIC);
+                track.write(d,0,d.length); track.setLoopPoints(0,d.length,-1); track.play(); music=true;
+              }
+              void stopMusic(){ if(track!=null){ track.release(); track=null; } music=false; }
+
+              public void onVisibilityChanged(boolean v){ vis=v; if(v)frame(); else { hd.removeCallbacks(run); touch=false; stopMusic(); } }
+              public void onSurfaceDestroyed(SurfaceHolder h){ vis=false; hd.removeCallbacks(run); stopMusic(); super.onSurfaceDestroyed(h); }
+            }
+          }
+          EOF
+          mkdir -p app/src/main/java/com/aquarium/live
+          cat > app/src/main/java/com/aquarium/live/Main.java <<'EOF'
+          package com.aquarium.live;
+          import android.app.*;
+          import android.content.*;
+          import android.os.Bundle;
+          import android.widget.Button;
+          public class Main extends Activity {
+            protected void onCreate(Bundle b){
+              super.onCreate(b);
+              Button btn=new Button(this);
+              btn.setText("\u062a\u0639\u064a\u064a\u0646 \u0627\u0644\u062e\u0644\u0641\u064a\u0629");
+              btn.setOnClickListener(v->startActivity(new Intent("android.service.wallpaper.CHANGE_LIVE_WALLPAPER")
+                .putExtra("android.service.wallpaper.extra.LIVE_WALLPAPER_COMPONENT",new ComponentName(this,Aqua.class))));
+              setContentView(btn);
+            }
+          }
+          EOF
+      - name: Build
+        run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Aquarium
+          path: app/build/outputs/apk/debug/app-debug.apk
